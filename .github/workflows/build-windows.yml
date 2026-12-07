@@ -1,6 +1,4 @@
-﻿cd C:\Users\VICTUS\primavera-alternative
-$content = @'
-name: Build Windows Installer
+﻿name: Build Windows Installer
 
 on:
   push:
@@ -114,11 +112,3 @@ jobs:
           path: |
             apps/desktop/src-tauri/target/release/primavera-alternative.exe
           retention-days: 30
-'@
-
-$content | Out-File -FilePath .github\workflows\build-windows.yml -Encoding utf8
-
-git add .github\workflows\build-windows.yml
-git commit -m "Fix workflow: fix working directory and Node.js version"
-git pull origin main
-git push origin main
