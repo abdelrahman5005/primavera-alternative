@@ -1,0 +1,68 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Primavera Alternative",
+  "version": "1.0.0",
+  "identifier": "com.primavera.alternative",
+  "build": {
+    "beforeDevCommand": "npm run dev --prefix ../web",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build --prefix ../web",
+    "frontendDist": "../../web/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Primavera Alternative",
+        "width": 1400,
+        "height": 900,
+        "minWidth": 1000,
+        "minHeight": 700,
+        "center": true,
+        "resizable": true,
+        "fullscreen": false,
+        "decorations": true,
+        "transparent": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' http://localhost:3001 ws://localhost:3001;"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "allowDowngrades": false
+    }
+  },
+  "plugins": {
+    "fs": {
+      "requireLiteralLeadingDot": false,
+      "scope": {
+        "allowed": [
+          { "path": "$APPDATA/Primavera Alternative/**" },
+          { "path": "$DOCUMENTS/Primavera Alternative/**" },
+          { "path": "$DOWNLOAD/Primavera Alternative/**" }
+        ]
+      }
+    },
+    "dialog": {
+      "open": true,
+      "save": true
+    },
+    "shell": {
+      "open": true
+    },
+    "clipboardManager": {}
+  }
+}

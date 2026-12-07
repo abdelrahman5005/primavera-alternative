@@ -1,0 +1,522 @@
+// Prisma Schema for Primavera-like Project Scheduling Application
+// Run: npx prisma generate && npx prisma db push
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// Enums
+// ============================================
+
+enum DependencyType {
+  FS
+  SS
+  FF
+  SF
+}
+
+enum ActivityType {
+  TASK
+  MILESTONE
+  START_MILESTONE
+  FINISH_MILESTONE
+  WBS_SUMMARY
+  LEVEL_OF_EFFORT
+}
+
+enum ActivityStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  SUSPENDED
+}
+
+enum ConstraintType {
+  ASAP
+  ALAP
+  MUST_START_ON
+  MUST_FINISH_ON
+  START_ON_OR_AFTER
+  START_ON_OR_BEFORE
+  FINISH_ON_OR_AFTER
+  FINISH_ON_OR_BEFORE
+}
+
+enum ResourceType {
+  LABOR
+  EQUIPMENT
+  MATERIAL
+  NONLABOR
+}
+
+enum DurationType {
+  FIXED_DURATION_UNITS
+  FIXED_DURATION_UNITS_TIME
+  FIXED_UNITS
+  FIXED_UNITS_TIME
+}
+
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  CANCELLED
+}
+
+enum EarnedValueMethod {
+  PERCENT_COMPLETE
+  WEIGHTED_STEPS
+  MILESTONE
+  UNITS_PERCENT
+}
+
+enum AccrualType {
+  START
+  FINISH
+  UNIFORM
+}
+
+// ============================================
+// Core Models
+// ============================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  passwordHash  String
+  name          String
+  avatarUrl     String?
+  timezone      String    @default("UTC")
+  locale        String    @default("en")
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  lastLoginAt   DateTime?
+
+  projects      ProjectMember[]
+  ownedProjects Project[] @relation("ProjectOwner")
+  createdActivities Activity[] @relation("ActivityCreator")
+  updatedActivities Activity[] @relation("ActivityUpdater")
+  createdWBS    WBSNode[] @relation("WBCreator")
+  updatedWBS    WBSNode[] @relation("WBSUpdater")
+  baselines     Baseline[] @relation("BaselineCreator")
+  sessions      Session[]
+
+  @@index([email])
+  @@index([isActive])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Project {
+  id                String        @id @default(cuid())
+  code              String        @unique @db.VarChar(20)
+  name              String        @db.VarChar(200)
+  description       String?       @db.Text
+  startDate         DateTime
+  finishDate        DateTime
+  actualStartDate   DateTime?
+  actualFinishDate  DateTime?
+  dataDate          DateTime      @default(now())
+  currency          String        @default("USD") @db.Char(3)
+  status            ProjectStatus @default(PLANNING)
+  ownerId           String
+  defaultCalendarId String
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  createdBy         String
+  updatedBy         String
+
+  owner             User          @relation("ProjectOwner", fields: [ownerId], references: [id])
+  members           ProjectMember[]
+  wbsNodes          WBSNode[]
+  activities        Activity[]
+  calendars         Calendar[]
+  resources         Resource[]
+  roles             Role[]
+  dependencies      ActivityDependency[]
+  baselines         Baseline[]
+  expenses          ActivityExpense[]
+
+  @@index([code])
+  @@index([status])
+  @@index([ownerId])
+  @@index([dataDate])
+}
+
+model ProjectMember {
+  id        String   @id @default(cuid())
+  projectId String
+  userId    String
+  role      String   @default("VIEWER") // OWNER, ADMIN, EDITOR, VIEWER
+  joinedAt  DateTime @default(now())
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([projectId])
+  @@index([userId])
+}
+
+// ============================================
+// WBS (Work Breakdown Structure)
+// ============================================
+
+model WBSNode {
+  id          String   @id @default(cuid())
+  projectId   String
+  parentId    String?
+  code        String   @db.VarChar(50)
+  name        String   @db.VarChar(200)
+  description String?  @db.Text
+  level       Int      @default(1)
+  sortOrder   Int      @default(0)
+  isSummary   Boolean  @default(false)
+  earnedValueMethod EarnedValueMethod?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdBy   String
+  updatedBy   String
+
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parent      WBSNode? @relation("WBSHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children    WBSNode[] @relation("WBSHierarchy")
+  activities  Activity[]
+  createdByUser User @relation("WBCreator", fields: [createdBy], references: [id])
+  updatedByUser User @relation("WBSUpdater", fields: [updatedBy], references: [id])
+
+  @@unique([projectId, code])
+  @@index([projectId])
+  @@index([parentId])
+  @@index([level, sortOrder])
+}
+
+// ============================================
+// Calendars
+// ============================================
+
+model Calendar {
+  id          String   @id @default(cuid())
+  projectId   String
+  name        String   @db.VarChar(100)
+  description String?  @db.Text
+  isDefault   Boolean  @default(false)
+  workWeek    Json     // Array of WorkWeekDay
+  exceptions  Json     // Array of CalendarException
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  activities  Activity[]
+  calendarExceptions CalendarException[]
+  lagDependencies ActivityDependency[]
+
+  @@index([projectId])
+  @@index([isDefault])
+}
+
+model CalendarException {
+  id              String   @id @default(cuid())
+  calendarId      String
+  name            String   @db.VarChar(100)
+  startDate       DateTime
+  endDate         DateTime
+  workingHours    Json?    // Array of WorkingHour | null for non-working
+  recurring       Boolean  @default(false)
+  recurrenceRule  String?  // RRULE format
+  calendar        Calendar @relation(fields: [calendarId], references: [id], onDelete: Cascade)
+
+  @@index([calendarId])
+  @@index([startDate, endDate])
+}
+
+// ============================================
+// Activities
+// ============================================
+
+model Activity {
+  id                    String          @id @default(cuid())
+  projectId             String
+  wbsId                 String
+  code                  String          @db.VarChar(50)
+  name                  String          @db.VarChar(500)
+  description           String?         @db.Text
+  type                  ActivityType    @default(TASK)
+  status                ActivityStatus  @default(NOT_STARTED)
+
+  // Calculated dates
+  earlyStart            DateTime?
+  earlyFinish           DateTime?
+  lateStart             DateTime?
+  lateFinish            DateTime?
+  actualStart           DateTime?
+  actualFinish          DateTime?
+  remainingStart        DateTime?
+  remainingFinish       DateTime?
+
+  // User dates
+  plannedStart          DateTime?
+  plannedFinish         DateTime?
+  targetStart           DateTime?
+  targetFinish          DateTime?
+
+  // Duration (in hours)
+  originalDuration      Float           @default(0)
+  remainingDuration     Float           @default(0)
+  atCompleteDuration    Float           @default(0)
+  percentComplete       Float           @default(0)
+
+  // Calendar & Constraints
+  calendarId            String
+  constraintType        ConstraintType  @default(ASAP)
+  constraintDate        DateTime?
+
+  // Computed
+  totalFloat            Float           @default(0)
+  freeFloat             Float           @default(0)
+  isCritical            Boolean         @default(false)
+  drivingPredecessorId  String?
+
+  // Metadata
+  sortOrder             Int             @default(0)
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+  createdBy             String
+  updatedBy             String
+
+  project               Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  wbs                   WBSNode         @relation(fields: [wbsId], references: [id], onDelete: Cascade)
+  calendar              Calendar        @relation(fields: [calendarId], references: [id])
+  predecessors          ActivityDependency[] @relation("ActivityPredecessors")
+  successors            ActivityDependency[] @relation("ActivitySuccessors")
+  resources             ActivityResource[]
+  expenses              ActivityExpense[]
+  baselineData          BaselineActivityData[]
+  createdByUser         User            @relation("ActivityCreator", fields: [createdBy], references: [id])
+  updatedByUser         User            @relation("ActivityUpdater", fields: [updatedBy], references: [id])
+
+  @@unique([projectId, code])
+  @@index([projectId])
+  @@index([wbsId])
+  @@index([calendarId])
+  @@index([status])
+  @@index([isCritical])
+  @@index([sortOrder])
+}
+
+// ============================================
+// Dependencies
+// ============================================
+
+model ActivityDependency {
+  id               String           @id @default(cuid())
+  projectId        String
+  predecessorId    String
+  successorId      String
+  type             DependencyType   @default(FS)
+  lag              Float            @default(0) // Hours
+  lagCalendarId    String?
+  isDriving        Boolean          @default(false)
+  createdAt        DateTime         @default(now())
+
+  project          Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  predecessor      Activity         @relation("ActivityPredecessors", fields: [predecessorId], references: [id], onDelete: Cascade)
+  successor        Activity         @relation("ActivitySuccessors", fields: [successorId], references: [id], onDelete: Cascade)
+  lagCalendar      Calendar?        @relation(fields: [lagCalendarId], references: [id], onDelete: SetNull)
+
+  @@unique([predecessorId, successorId])
+  @@index([projectId])
+  @@index([predecessorId])
+  @@index([successorId])
+}
+
+// ============================================
+// Resources
+// ============================================
+
+model Resource {
+  id                String        @id @default(cuid())
+  projectId         String
+  code              String        @db.VarChar(20)
+  name              String        @db.VarChar(200)
+  type              ResourceType  @default(LABOR)
+  roleId            String?
+  unitOfMeasure     String        @default("hrs") @db.VarChar(20)
+  maxUnitsPerTime   Float         @default(1)
+  standardRate      Float         @default(0)
+  overtimeRate      Float?
+  calendars         String[]      // Calendar IDs
+  isActive          Boolean       @default(true)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  project           Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  role              Role?         @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  assignments       ActivityResource[]
+
+  @@unique([projectId, code])
+  @@index([projectId])
+  @@index([roleId])
+  @@index([isActive])
+}
+
+model Role {
+  id            String   @id @default(cuid())
+  projectId     String
+  code          String   @db.VarChar(20)
+  name          String   @db.VarChar(100)
+  standardRate  Float    @default(0)
+  overtimeRate  Float?
+  color         String?  @db.VarChar(7) // Hex color
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  resources     Resource[]
+  activityResources ActivityResource[]
+
+  @@unique([projectId, code])
+  @@index([projectId])
+}
+
+model ActivityResource {
+  id                  String   @id @default(cuid())
+  activityId          String
+  resourceId          String
+  roleId              String?
+  plannedUnits        Float    @default(0)
+  plannedUnitsPerTime Float    @default(0)
+  actualUnits         Float    @default(0)
+  remainingUnits      Float    @default(0)
+  atCompleteUnits     Float    @default(0)
+  costPerUnit         Float    @default(0)
+  plannedCost         Float    @default(0)
+  actualCost          Float    @default(0)
+  remainingCost       Float    @default(0)
+  atCompleteCost      Float    @default(0)
+  startDate           DateTime?
+  finishDate          DateTime?
+  isPrimary           Boolean  @default(false)
+  timeDistributedData Json     // Array of TimeDistributedValue
+
+  activity            Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  resource            Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  role                Role?    @relation(fields: [roleId], references: [id], onDelete: SetNull)
+
+  @@index([activityId])
+  @@index([resourceId])
+  @@index([roleId])
+}
+
+// ============================================
+// Expenses
+// ============================================
+
+model ActivityExpense {
+  id              String   @id @default(cuid())
+  projectId       String
+  activityId      String
+  name            String   @db.VarChar(200)
+  category        String   @db.VarChar(100)
+  plannedCost     Float    @default(0)
+  actualCost      Float    @default(0)
+  remainingCost   Float    @default(0)
+  atCompleteCost  Float    @default(0)
+  accrualType     AccrualType @default(UNIFORM)
+  plannedDate     DateTime?
+  actualDate      DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  activity        Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([activityId])
+}
+
+// ============================================
+// Baselines
+// ============================================
+
+model Baseline {
+  id          String   @id @default(cuid())
+  projectId   String
+  code        String   @db.VarChar(20)
+  name        String   @db.VarChar(100)
+  description String?  @db.Text
+  isCurrent   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  createdBy   String
+
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  activities  BaselineActivityData[]
+  createdByUser User   @relation("BaselineCreator", fields: [createdBy], references: [id])
+
+  @@unique([projectId, code])
+  @@index([projectId])
+  @@index([isCurrent])
+}
+
+model BaselineActivityData {
+  id                String   @id @default(cuid())
+  baselineId        String
+  activityId        String
+  earlyStart        DateTime
+  earlyFinish       DateTime
+  lateStart         DateTime
+  lateFinish        DateTime
+  plannedStart      DateTime
+  plannedFinish     DateTime
+  originalDuration  Float
+  totalFloat        Float
+  isCritical        Boolean
+  plannedCost       Float
+  plannedUnits      Float
+  createdAt         DateTime @default(now())
+
+  baseline          Baseline @relation(fields: [baselineId], references: [id], onDelete: Cascade)
+  activity          Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@unique([baselineId, activityId])
+  @@index([baselineId])
+  @@index([activityId])
+}
+
+// ============================================
+// Time Distributed Data (for resource curves, etc.)
+// ============================================
+
+model TimeDistributedData {
+  id            String   @id @default(cuid())
+  projectId     String
+  objectType    String   // ACTIVITY_RESOURCE, ACTIVITY_EXPENSE, RESOURCE
+  objectId      String
+  fieldName     String   // units, cost, etc.
+  startDate     DateTime
+  finishDate    DateTime
+  value         Float
+  createdAt     DateTime @default(now())
+
+  @@index([projectId])
+  @@index([objectType, objectId])
+  @@index([startDate, finishDate])
+}
